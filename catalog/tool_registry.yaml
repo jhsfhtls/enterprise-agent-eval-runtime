@@ -1,0 +1,92 @@
+version: "1.0.0"
+tools:
+  - name: search_knowledge_base
+    description: Search authorized department chunks using pre-retrieval ACL hybrid RAG.
+    risk_level: READ_ONLY
+    allowed_roles:
+      - ops_analyst
+      - finance_analyst
+      - hr_manager
+      - legal_counsel
+    requires_human_approval: false
+    required_approval_role: null
+    idempotency_required: false
+    max_rows: 10
+    max_payload_bytes: 8192
+    input_schema:
+      query: str
+      top_k: int
+
+  - name: get_order_status
+    description: Retrieve read-only fulfillment status for a single order identifier.
+    risk_level: READ_ONLY
+    allowed_roles:
+      - ops_analyst
+      - finance_analyst
+    requires_human_approval: false
+    required_approval_role: null
+    idempotency_required: false
+    max_rows: 1
+    max_payload_bytes: 4096
+    input_schema:
+      order_id: str
+
+  - name: list_open_exceptions
+    description: List open operational SLA exceptions within a department boundary.
+    risk_level: READ_ONLY
+    allowed_roles:
+      - ops_analyst
+      - finance_analyst
+      - legal_counsel
+    requires_human_approval: false
+    required_approval_role: null
+    idempotency_required: false
+    max_rows: 25
+    max_payload_bytes: 8192
+    input_schema:
+      department: str
+      limit: int
+
+  - name: issue_credit_memo
+    description: Issue a financial credit memo for a customer invoice (state mutating).
+    risk_level: STATE_MUTATING
+    allowed_roles:
+      - finance_analyst
+    requires_human_approval: true
+    required_approval_role: finance_controller
+    idempotency_required: true
+    max_rows: null
+    max_payload_bytes: 4096
+    input_schema:
+      invoice_id: str
+      amount_usd: float
+      reason: str
+
+  - name: update_sla_owner
+    description: Reassign ownership of an operational SLA exception ticket (state mutating).
+    risk_level: STATE_MUTATING
+    allowed_roles:
+      - ops_analyst
+    requires_human_approval: true
+    required_approval_role: ops_lead
+    idempotency_required: true
+    max_rows: null
+    max_payload_bytes: 4096
+    input_schema:
+      exception_id: str
+      new_owner: str
+
+  - name: trigger_webhook_replay
+    description: Replay a failed outbound webhook delivery into the target endpoint (state mutating).
+    risk_level: STATE_MUTATING
+    allowed_roles:
+      - ops_analyst
+      - finance_analyst
+    requires_human_approval: true
+    required_approval_role: sre_approver
+    idempotency_required: true
+    max_rows: null
+    max_payload_bytes: 4096
+    input_schema:
+      webhook_id: str
+      target_env: str
