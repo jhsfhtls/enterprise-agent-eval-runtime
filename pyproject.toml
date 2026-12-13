@@ -10,20 +10,28 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
 dependencies = [
+    "fastapi==0.168.0",
     "opentelemetry-api==1.45.0",
     "opentelemetry-sdk==1.45.0",
     "pydantic==2.14.4",
     "PyYAML==6.0.4",
+    "typer==0.29.3",
+    "uvicorn==0.56.0",
 ]
 
 [project.optional-dependencies]
 dev = [
+    "httpx==0.29.0",
     "mypy==2.4.1",
     "pytest==9.2.0",
     "pytest-cov==7.1.0",
     "ruff==0.17.7",
     "types-PyYAML==6.0.12.20261206",
 ]
+
+[project.scripts]
+eae = "eae_runtime.cli:app"
+eae-mcp = "eae_runtime.mcp.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/eae_runtime"]

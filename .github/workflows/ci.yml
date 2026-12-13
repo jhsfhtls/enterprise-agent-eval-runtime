@@ -21,4 +21,4 @@ jobs:
       - name: Run mypy
         run: python -m mypy --strict src tests scripts
       - name: Run pytest
-        run: python -m pytest -v
+        run: python -m pytest --cov=eae_runtime --cov-report=term-missing --cov-fail-under=90 -v
