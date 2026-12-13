@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "enterprise-agent-eval-runtime"
+version = "0.1.0"
+description = "Open-Core Enterprise Agent Eval Runtime: Pre-Retrieval ACL Hybrid RAG, ACI Tool Risk Firewall with HITL Checkpoints, Pointer-over-Copy Memory, Shadow A/B Eval Harness & OTel GenAI."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { file = "LICENSE" }
+dependencies = [
+    "pydantic==2.14.4",
+    "PyYAML==6.0.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "mypy==2.4.1",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "ruff==0.17.7",
+    "types-PyYAML==6.0.12.20261206",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/eae_runtime"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+warn_unreachable = true
+explicit_package_bases = true
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "."]
+testpaths = ["tests"]
+addopts = "-q"
