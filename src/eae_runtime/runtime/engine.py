@@ -19,6 +19,7 @@ from eae_runtime.runtime.llm import DeterministicReplayLLM, LLMDecision, Reasoni
 from eae_runtime.schemas.models import AccessContext, ToolRegistry, ToolRiskLevel, ToolSpec
 from eae_runtime.shield.budget import BudgetConfig, BudgetEnforcer, BudgetExceededError
 from eae_runtime.shield.injection_guard import PromptInjectionGuard
+from eae_runtime.telemetry.otel import GenAITelemetry
 
 _MUTATION_INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "issue_credit_memo": ("issue_credit_memo", "credit memo", "credit"),
@@ -91,6 +92,7 @@ class AgentGovernanceRuntime:
         llm: ReasoningAdapter | None = None,
         budget_config: BudgetConfig | None = None,
         injection_guard: PromptInjectionGuard | None = None,
+        telemetry: GenAITelemetry | None = None,
     ) -> None:
         self._registry = registry
         self._retriever = retriever
@@ -99,6 +101,7 @@ class AgentGovernanceRuntime:
         self._llm: ReasoningAdapter = llm if llm is not None else DeterministicReplayLLM()
         self._budget_config = budget_config if budget_config is not None else BudgetConfig()
         self._guard = injection_guard if injection_guard is not None else PromptInjectionGuard()
+        self._telemetry = telemetry
 
     def _validate_tool_call(
         self, tool_name: str, args: dict[str, ScalarArg], ctx: AccessContext
@@ -129,6 +132,9 @@ class AgentGovernanceRuntime:
         if spec.name == "search_knowledge_base":
             top_k = min(max(1, int(args["top_k"])), spec.max_rows or 10)
             res = self._retriever.retrieve(str(args["query"]), ctx=ctx, top_k=top_k)
+            if self._telemetry is not None:
+                with self._telemetry.retrieval_span(res.acl_filtered_count, len(res.hits)):
+                    self._telemetry.record_acl_filtered(res.acl_filtered_count)
             hashes = ",".join(h.chunk.chunk_sha256 for h in res.hits)
             header = f"hits={len(res.hits)} acl_filtered={res.acl_filtered_count}"
             if hashes:
@@ -193,10 +199,24 @@ class AgentGovernanceRuntime:
             total_cost_usd=budget.cost_usd_used,
         )
 
+    def _emit_turn_telemetry(self, status: SessionStatus) -> None:
+        if self._telemetry is not None:
+            self._telemetry.record_turn(status=status.value)
+
     def run_session(
         self, session_id: str, user_message: str, ctx: AccessContext, max_steps: int = 8
     ) -> SessionResult:
         """Run governed multi-turn session with Pointer-over-Copy and HITL pauses."""
+        if self._telemetry is not None:
+            with self._telemetry.session_span():
+                result = self._run_session_loop(session_id, user_message, ctx, max_steps)
+                self._emit_turn_telemetry(result.status)
+                return result
+        return self._run_session_loop(session_id, user_message, ctx, max_steps)
+
+    def _run_session_loop(
+        self, session_id: str, user_message: str, ctx: AccessContext, max_steps: int
+    ) -> SessionResult:
         budget = BudgetEnforcer(self._budget_config)
         entries: list[str] = [f"USER: {user_message}"]
         pointers: list[ArtifactPointer] = []
@@ -209,6 +229,11 @@ class AgentGovernanceRuntime:
             decision: LLMDecision = self._llm.decide(
                 session_id, user_message, ctx, working_context, turn_index
             )
+            if self._telemetry is not None:
+                with self._telemetry.llm_span(
+                    decision.input_tokens, decision.output_tokens, decision.cost_usd
+                ):
+                    pass
 
             try:
                 budget.record_turn(decision.input_tokens, decision.output_tokens, decision.cost_usd)
@@ -254,7 +279,16 @@ class AgentGovernanceRuntime:
 
             trajectory.append(spec.name)
             if spec.risk_level == ToolRiskLevel.READ_ONLY:
-                raw_out, retrieval = self._execute_read_only(spec, call.arguments, ctx)
+                if self._telemetry is not None:
+                    with self._telemetry.tool_span(
+                        spec.name, spec.risk_level.value, "executed_read_only"
+                    ):
+                        raw_out, retrieval = self._execute_read_only(spec, call.arguments, ctx)
+                    self._telemetry.record_tool_call(
+                        spec.name, spec.risk_level.value, "executed_read_only"
+                    )
+                else:
+                    raw_out, retrieval = self._execute_read_only(spec, call.arguments, ctx)
                 if retrieval is not None:
                     last_retrieval = retrieval
                 compact_text, pointer = self._compactor.store_or_inline(
@@ -295,6 +329,15 @@ class AgentGovernanceRuntime:
                 session_id, ctx.tenant_id, spec.name, call.arguments,
                 dry_run_diff, spec.required_approval_role,
             )
+            if self._telemetry is not None:
+                with self._telemetry.tool_span(spec.name, spec.risk_level.value, "paused_hitl"):
+                    self._telemetry.record_tool_call(
+                        spec.name, spec.risk_level.value, "paused_hitl"
+                    )
+                with self._telemetry.approval_span(
+                    pending.action_id, pending.required_role, pending.status.value
+                ):
+                    self._telemetry.record_approval(pending.status.value)
             return self._build_result(
                 session_id, SessionStatus.AWAITING_HUMAN_APPROVAL,
                 f"Action '{spec.name}' paused for human approval by "
@@ -317,6 +360,11 @@ class AgentGovernanceRuntime:
     ) -> ExecutionOutcome:
         """Verify HITL token and execute a checkpointed STATE_MUTATING tool once."""
         executed = self._approvals.mark_executed(action_id, approval_token, idempotency_key)
+        if self._telemetry is not None:
+            with self._telemetry.approval_span(
+                executed.action_id, executed.required_role, executed.status.value
+            ):
+                self._telemetry.record_approval(executed.status.value)
         return ExecutionOutcome(
             action_id=executed.action_id,
             tool_name=executed.tool_name,
